@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { format } from "date-fns";
 import {
   AlertTriangle,
@@ -48,7 +48,6 @@ import {
   createEmptyTracker,
   dateFromKey,
   getAttentionDatesForWeek,
-  getIncompleteDates,
   getOldestIncompleteDate,
   getPendingMissed,
   isPrayerStatus,
@@ -175,7 +174,7 @@ function TrackerPage() {
     setFeedback("JSON backup downloaded.");
   }
 
-  async function restoreBackup(event: React.ChangeEvent<HTMLInputElement>) {
+  async function restoreBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file) return;
@@ -223,13 +222,13 @@ function TrackerPage() {
       <div className="mx-auto max-w-5xl px-4 pb-10 pt-5 sm:px-8 sm:pt-8">
         <header className="mb-6 flex items-start justify-between gap-3">
           <div>
-            <div className="mb-2 flex items-center gap-2 text-primary">
+          <div className="mb-2 flex items-center gap-2 text-primary">
               <span className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground">
                 <BookOpen className="size-5" aria-hidden="true" />
               </span>
-              <span className="text-xs font-semibold uppercase tracking-[0.12em]">Daily rhythm</span>
+              <span className="text-xs font-semibold uppercase">Daily rhythm</span>
             </div>
-            <h1 className="font-display text-3xl font-semibold leading-tight sm:text-4xl">Salah Tracker</h1>
+            <h1 className="font-display text-3xl font-semibold leading-tight">Salah Tracker</h1>
           </div>
           <Button
             variant="outline"
@@ -348,7 +347,7 @@ function TrackerPage() {
             <section className="mb-7" aria-labelledby="prayers-heading">
               <div className="mb-2 flex items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.1em] text-primary">Daily worship</p>
+                  <p className="text-xs font-semibold uppercase text-primary">Daily worship</p>
                   <h2 id="prayers-heading" className="font-display text-2xl font-semibold">Prayers</h2>
                 </div>
                 <div className="min-w-24 text-right">
@@ -397,7 +396,7 @@ function TrackerPage() {
                   <Check className="size-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Daily practice</p>
+                  <p className="text-xs font-semibold uppercase text-muted-foreground">Daily practice</p>
                   <h2 id="daily-items-heading" className="font-display text-xl font-semibold">Manzil &amp; Duas</h2>
                 </div>
               </div>
@@ -599,7 +598,7 @@ function SummaryPanel({
     <section aria-label="Prayer and dua summary">
       <div className="mb-5 flex flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-primary">Your record</p>
+                  <p className="text-xs font-semibold uppercase text-primary">Your record</p>
           <h2 className="font-display text-3xl font-semibold">Summary</h2>
           <p className="mt-1 text-sm text-muted-foreground">{periodTitle} · {summary.dayCount} {summary.dayCount === 1 ? "day" : "days"} counted</p>
         </div>
@@ -735,7 +734,7 @@ function SummaryPanel({
 
       <section className="mb-8" aria-labelledby="manzil-summary-heading">
         <div className="mb-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-primary">Daily practice</p>
+          <p className="text-xs font-semibold uppercase text-primary">Daily practice</p>
           <h3 id="manzil-summary-heading" className="font-display text-xl font-semibold">Manzil &amp; Duas</h3>
         </div>
         <div className="grid grid-cols-1 gap-x-7 sm:grid-cols-2">
@@ -772,7 +771,7 @@ function SummaryPanel({
 function MetricCard({ label, value }: { label: string; value: number }) {
   return (
     <div className="min-w-0 rounded-lg border border-border bg-card p-3.5 sm:p-4">
-      <p className="text-xs font-semibold uppercase tracking-[0.06em] text-muted-foreground">{label}</p>
+      <p className="text-xs font-semibold uppercase text-muted-foreground">{label}</p>
       <p className="my-1 font-display text-3xl font-semibold tabular-nums">{Math.round(value)}%</p>
       <Progress value={value} className="h-1.5" aria-label={`${label} ${Math.round(value)} percent`} />
     </div>

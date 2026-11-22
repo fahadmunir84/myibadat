@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Tracker architecture
+- Keep prayer calculations in a browser-safe pure module and records in versioned localStorage, so the personal tracker needs no account or server.
+- Generate offline caching with vite-plugin-pwa and guard its single registration wrapper, so preview environments remain unaffected.
