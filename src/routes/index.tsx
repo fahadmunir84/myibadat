@@ -360,7 +360,6 @@ function TrackerPage() {
                 {PRAYERS.map((prayer) => (
                   <PrayerSelector
                     key={prayer.id}
-                    prayer={prayer.id}
                     label={prayer.label}
                     value={dailyRecord?.prayers[prayer.id]}
                     onChange={(status) => {
@@ -513,12 +512,10 @@ function TrackerPage() {
 }
 
 function PrayerSelector({
-  prayer,
   label,
   value,
   onChange,
 }: {
-  prayer: PrayerId;
   label: string;
   value: PrayerStatus | undefined;
   onChange: (status: PrayerStatus | "unmarked") => void;
@@ -645,10 +642,10 @@ function SummaryPanel({
               variant="destructive"
               className="h-10 rounded-full px-3"
               onClick={() => onOpenWeek(weekDates[0] ?? today)}
-              aria-label={`Open week with ${attentionCount} days needing attention`}
+              aria-label={`Open week: ${attentionCount} ${attentionCount === 1 ? "day needs" : "days need"} attention`}
             >
               <AlertTriangle aria-hidden="true" />
-              {attentionCount} need attention
+              {attentionCount} {attentionCount === 1 ? "day needs attention" : "days need attention"}
             </Button>
           ) : null}
           <Button variant="outline" className="h-10 rounded-lg" onClick={onLoadSample}>

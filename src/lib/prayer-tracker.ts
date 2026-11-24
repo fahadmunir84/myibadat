@@ -115,10 +115,6 @@ export function isPrayerStatus(value: unknown): value is PrayerStatus {
   return typeof value === "string" && PRAYER_STATUSES.some((status) => status.id === value);
 }
 
-function isDailyItemId(value: unknown): value is DailyItemId {
-  return typeof value === "string" && DAILY_ITEMS.some((item) => item.id === value);
-}
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -408,7 +404,7 @@ function dayNeedsAttention(day: DayRecord | undefined, pending: Record<PrayerId,
 }
 
 export function getIncompleteDates(state: TrackerState, today: string): string[] {
-  const firstTrackedDate = Object.keys(state.days).sort()[0];
+  const firstTrackedDate = Object.keys(state.days).sort()[0] ?? today;
   if (!firstTrackedDate || firstTrackedDate > today) return [];
   const pending = getPendingMissed(state);
   const dates: string[] = [];
@@ -430,7 +426,6 @@ export function getAttentionDatesForWeek(state: TrackerState, anchorDate: string
 export function makeSampleData(today: string): TrackerState {
   const state = createEmptyTracker();
   const statusCycle: PrayerStatus[] = ["with_jamat", "without_jamat", "home_on_time", "home_qaza", "missed"];
-  const itemCycle = DAILY_ITEMS.map((item) => item.id);
   for (let dayIndex = 0; dayIndex < 30; dayIndex += 1) {
     const date = addDays(today, dayIndex - 29);
     const prayers: Partial<Record<PrayerId, PrayerStatus>> = {};
@@ -460,8 +455,4 @@ export function createBackupText(state: TrackerState, exportedAt: string): strin
 
 export function getPrayerStatusLabel(status: PrayerStatus | undefined): string {
   return PRAYER_STATUSES.find((option) => option.id === status)?.label ?? "Unmarked";
-}
-
-export function isDailyItemIdValue(value: unknown): value is DailyItemId {
-  return isDailyItemId(value);
 }

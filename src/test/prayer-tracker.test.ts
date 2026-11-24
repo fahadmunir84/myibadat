@@ -6,6 +6,7 @@ import {
   createEmptyTracker,
   getIncompleteDates,
   getMissedCounts,
+  getOldestIncompleteDate,
   getPendingMissed,
   parseTrackerBackup,
   recordMakeup,
@@ -13,6 +14,10 @@ import {
 } from "@/lib/prayer-tracker";
 
 describe("prayer tracker rules", () => {
+  it("flags today as incomplete before the first entry is made", () => {
+    expect(getOldestIncompleteDate(createEmptyTracker(), "2026-11-23")).toBe("2026-11-23");
+  });
+
   it("keeps an unmarked prayer separate from Missed and flags incomplete days", () => {
     const state = updatePrayer(createEmptyTracker(), "2026-11-20", "fajr", "missed");
 
