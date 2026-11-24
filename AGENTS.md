@@ -31,4 +31,5 @@ use the editor.
 
 ## Tracker architecture
 - Keep prayer calculations in a browser-safe pure module and records in versioned localStorage, so the personal tracker needs no account or server.
+- Keep persistence behind small `loadTracker` and `saveTracker` helpers so the storage engine can be replaced without changing tracker behavior.
 - Generate offline caching with vite-plugin-pwa and guard its single registration wrapper, so preview environments remain unaffected.
