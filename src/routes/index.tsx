@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { format } from "date-fns";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -46,6 +47,7 @@ import {
   buildPeriodSummary,
   createBackupText,
   createEmptyTracker,
+  createEmptyDayRecord,
   dateFromKey,
   getAttentionDatesForWeek,
   getOldestIncompleteDate,
@@ -63,6 +65,7 @@ import {
   updatePrayer,
   type PrayerId,
   type PrayerStatus,
+  type DayRecord,
   type SummaryPeriod,
   type TrackerState,
 } from "@/lib/prayer-tracker";
@@ -70,6 +73,27 @@ import { registerOfflineApp } from "@/lib/register-offline";
 
 const STORAGE_KEY = "salah-tracker/v1";
 const THEME_KEY = "salah-tracker/theme";
+
+function loadTracker(): TrackerState {
+  const saved = window.localStorage.getItem(STORAGE_KEY);
+  if (!saved) return createEmptyTracker();
+  const parsed = parseTrackerBackup(JSON.parse(saved));
+  if (parsed) return parsed;
+  throw new Error("Saved records could not be read.");
+}
+
+function saveTracker(state: TrackerState) {
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function copyDayRecord(record: DayRecord | undefined): DayRecord {
+  if (!record) return createEmptyDayRecord();
+  return {
+    prayers: { ...record.prayers },
+    items: { ...record.items },
+    notes: record.notes,
+  };
+}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -93,6 +117,7 @@ export const Route = createFileRoute("/")({
 
 function TrackerPage() {
   const [tracker, setTracker] = useState<TrackerState>(() => createEmptyTracker());
+  const [draft, setDraft] = useState<DayRecord>(() => createEmptyDayRecord());
   const [ready, setReady] = useState(false);
   const [today, setToday] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
@@ -103,6 +128,10 @@ function TrackerPage() {
   const [themeReady, setThemeReady] = useState(false);
   const [makeupOpen, setMakeupOpen] = useState(false);
   const [sampleOpen, setSampleOpen] = useState(false);
+  const [navigationConfirmOpen, setNavigationConfirmOpen] = useState(false);
+  const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [developerToolsEnabled, setDeveloperToolsEnabled] = useState(false);
   const [feedback, setFeedback] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -111,15 +140,15 @@ function TrackerPage() {
     setToday(currentDate);
     setSelectedDate(currentDate);
     setPeriodAnchor(currentDate);
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = parseTrackerBackup(JSON.parse(saved));
-        if (parsed) setTracker(parsed);
-      } catch {
-        setFeedback("Saved records could not be read. You can restore a JSON backup.");
-      }
+    let loaded = createEmptyTracker();
+    try {
+      loaded = loadTracker();
+      setTracker(loaded);
+    } catch {
+      setFeedback("Saved records could not be read. You can restore a JSON backup.");
     }
+    setDraft(copyDayRecord(loaded.days[currentDate]));
+    setDeveloperToolsEnabled(new URLSearchParams(window.location.search).get("dev") === "1");
     setReady(true);
     const savedTheme = window.localStorage.getItem(THEME_KEY);
     const storedTheme = savedTheme === "dark" ? "dark" : "light";
@@ -130,28 +159,33 @@ function TrackerPage() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tracker));
-    } catch {
-      setFeedback("This browser could not save your changes. Export a backup before leaving.");
-    }
-  }, [ready, tracker]);
-
-  useEffect(() => {
     if (!themeReady) return;
     document.documentElement.classList.toggle("dark", theme === "dark");
     window.localStorage.setItem(THEME_KEY, theme);
   }, [theme, themeReady]);
+
+  const savedRecord = tracker.days[selectedDate];
+  const draftDirty =
+    selectedDate.length > 0 &&
+    JSON.stringify(draft) !== JSON.stringify(savedRecord ?? createEmptyDayRecord());
+
+  useEffect(() => {
+    if (!draftDirty) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [draftDirty]);
 
   const pending = useMemo(() => getPendingMissed(tracker), [tracker]);
   const oldestIncomplete = useMemo(
     () => (today ? getOldestIncompleteDate(tracker, today) : null),
     [today, tracker],
   );
-  const dailyRecord = tracker.days[selectedDate];
   const markedPrayerCount = PRAYERS.reduce(
-    (count, prayer) => count + (dailyRecord?.prayers[prayer.id] === undefined ? 0 : 1),
+    (count, prayer) => count + (draft.prayers[prayer.id] === undefined ? 0 : 1),
     0,
   );
   const summary = useMemo(
@@ -161,6 +195,85 @@ function TrackerPage() {
 
   function updateTheme() {
     setTheme((current) => (current === "dark" ? "light" : "dark"));
+  }
+
+  function persistTrackerState(next: TrackerState): boolean {
+    try {
+      saveTracker(next);
+      setTracker(next);
+      setFeedback("");
+      return true;
+    } catch {
+      setFeedback("This browser could not save your changes. Export a backup before leaving.");
+      return false;
+    }
+  }
+
+  function saveDailyEntry(): boolean {
+    const next = {
+      ...tracker,
+      days: { ...tracker.days, [selectedDate]: copyDayRecord(draft) },
+      sampleMode: false,
+    };
+    if (!persistTrackerState(next)) return false;
+    const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    setSavedAt(time);
+    toast.success(`Entry saved for ${format(dateFromKey(selectedDate), "EEE, d MMM yyyy")}`);
+    return true;
+  }
+
+  function editDraft(update: (current: DayRecord) => DayRecord) {
+    setDraft((current) => update(current));
+    setSavedAt(null);
+  }
+
+  function navigateToDate(date: string) {
+    if (date === selectedDate) return;
+    setSelectedDate(date);
+    setDraft(copyDayRecord(tracker.days[date]));
+    setSavedAt(null);
+  }
+
+  function requestNavigation(action: () => void) {
+    if (!draftDirty) {
+      action();
+      return;
+    }
+    setPendingNavigation(() => action);
+    setNavigationConfirmOpen(true);
+  }
+
+  function resolveNavigation(choice: "save" | "discard") {
+    const action = pendingNavigation;
+    if (choice === "save") {
+      if (!saveDailyEntry()) return;
+    } else {
+      setDraft(copyDayRecord(tracker.days[selectedDate]));
+      setSavedAt(null);
+    }
+    setNavigationConfirmOpen(false);
+    setPendingNavigation(null);
+    action?.();
+  }
+
+  function cancelNavigation() {
+    setNavigationConfirmOpen(false);
+    setPendingNavigation(null);
+  }
+
+  function recordImmediateMakeup(prayer: PrayerId) {
+    const next = recordMakeup(tracker, prayer);
+    if (next === tracker || !persistTrackerState(next)) return;
+    const label = PRAYERS.find((entry) => entry.id === prayer)?.label ?? prayer;
+    toast.success(`Makeup recorded for ${label}`);
+  }
+
+  function undoImmediateMakeup() {
+    const prayer = tracker.undo.at(-1);
+    const next = undoLastMakeup(tracker);
+    if (next === tracker || !persistTrackerState(next)) return;
+    const label = PRAYERS.find((entry) => entry.id === prayer)?.label;
+    toast.success(label ? `Last makeup undone for ${label}` : "Last makeup undone");
   }
 
   function saveBackup() {
@@ -184,9 +297,11 @@ function TrackerPage() {
         setFeedback("That file is not a valid Salah Tracker backup.");
         return;
       }
-      const hasEntries = Object.keys(tracker.days).length > 0;
-      if (hasEntries && !window.confirm("Replace the records on this device with this backup?")) return;
-      setTracker(parsed);
+      const hasEntries = Object.keys(tracker.days).length > 0 || draftDirty;
+      if (hasEntries && !window.confirm("Replace saved records and discard any unsaved changes with this backup?")) return;
+      if (!persistTrackerState(parsed)) return;
+      setDraft(copyDayRecord(parsed.days[selectedDate]));
+      setSavedAt(null);
       setFeedback("Backup restored.");
     } catch {
       setFeedback("That file could not be opened. Choose a valid JSON backup.");
@@ -194,23 +309,31 @@ function TrackerPage() {
   }
 
   function loadSampleData() {
-    setTracker(makeSampleData(today));
+    const sample = makeSampleData(today);
+    if (!persistTrackerState(sample)) return;
     setPeriodAnchor(today);
     setSelectedDate(today);
+    setDraft(copyDayRecord(sample.days[today]));
+    setSavedAt(null);
     setSampleOpen(false);
     setFeedback("Sample records loaded.");
   }
 
   function clearSampleData() {
-    if (!window.confirm("Clear the sample records from this device?")) return;
-    setTracker(createEmptyTracker());
+    if (!window.confirm("Clear the sample records from this device and discard any unsaved changes?")) return;
+    const empty = createEmptyTracker();
+    if (!persistTrackerState(empty)) return;
+    setDraft(createEmptyDayRecord());
+    setSavedAt(null);
     setFeedback("Sample records cleared.");
   }
 
   function goToOldestIncomplete() {
     if (!oldestIncomplete) return;
-    setSelectedDate(oldestIncomplete);
-    setActiveTab("daily");
+    requestNavigation(() => {
+      setActiveTab("daily");
+      navigateToDate(oldestIncomplete);
+    });
   }
 
   if (!ready || !today || !selectedDate || !summary) {
@@ -246,7 +369,10 @@ function TrackerPage() {
           <Tabs
             value={activeTab}
             onValueChange={(value) => {
-              if (value === "daily" || value === "summary") setActiveTab(value);
+              if ((value === "daily" || value === "summary") && value !== activeTab) {
+                const nextTab = value;
+                requestNavigation(() => setActiveTab(nextTab));
+              }
             }}
             className="w-full sm:w-auto"
           >
@@ -292,7 +418,7 @@ function TrackerPage() {
                 variant="ghost"
                 size="icon"
                 className="size-11 shrink-0 rounded-lg"
-                onClick={() => setSelectedDate((date) => addDays(date, -1))}
+                onClick={() => requestNavigation(() => navigateToDate(addDays(selectedDate, -1)))}
                 aria-label="Previous day"
                 title="Previous day"
               >
@@ -300,10 +426,10 @@ function TrackerPage() {
               </Button>
               <div className="min-w-0 flex-1 text-center">
                 <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                  {selectedDate === today ? "Today" : format(dateFromKey(selectedDate), "EEEE")}
+                  {selectedDate === today ? "Today" : "Selected date"}
                 </p>
-                <p className="truncate font-display text-xl font-medium sm:text-2xl">
-                  {format(dateFromKey(selectedDate), "MMMM d, yyyy")}
+                <p className="font-display text-lg font-medium sm:text-xl">
+                  {format(dateFromKey(selectedDate), "EEE, d MMM yyyy")}
                 </p>
               </div>
               <Popover>
@@ -323,7 +449,10 @@ function TrackerPage() {
                     mode="single"
                     selected={dateFromKey(selectedDate)}
                     onSelect={(date) => {
-                      if (date) setSelectedDate(localDateKey(date));
+                      if (date) {
+                        const nextDate = localDateKey(date);
+                        requestNavigation(() => navigateToDate(nextDate));
+                      }
                     }}
                     disabled={(date) => localDateKey(date) > today}
                     initialFocus
@@ -335,7 +464,7 @@ function TrackerPage() {
                 variant="ghost"
                 size="icon"
                 className="size-11 shrink-0 rounded-lg"
-                onClick={() => setSelectedDate((date) => addDays(date, 1))}
+                onClick={() => requestNavigation(() => navigateToDate(addDays(selectedDate, 1)))}
                 disabled={selectedDate >= today}
                 aria-label="Next day"
                 title="Next day"
@@ -348,7 +477,14 @@ function TrackerPage() {
               <div className="mb-2 flex items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase text-primary">Daily worship</p>
-                  <h2 id="prayers-heading" className="font-display text-2xl font-semibold">Prayers</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 id="prayers-heading" className="font-display text-2xl font-semibold">Prayers</h2>
+                    {draftDirty ? (
+                      <span className="rounded-sm bg-secondary px-2 py-1 text-xs font-semibold text-secondary-foreground">
+                        Unsaved changes
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="min-w-24 text-right">
                   <span className="text-sm font-semibold">{markedPrayerCount} / 5</span>
@@ -361,9 +497,14 @@ function TrackerPage() {
                   <PrayerSelector
                     key={prayer.id}
                     label={prayer.label}
-                    value={dailyRecord?.prayers[prayer.id]}
+                    value={draft.prayers[prayer.id]}
                     onChange={(status) => {
-                      setTracker((current) => updatePrayer(current, selectedDate, prayer.id, status));
+                      editDraft((current) => {
+                        const prayers = { ...current.prayers };
+                        if (status === "unmarked") delete prayers[prayer.id];
+                        else prayers[prayer.id] = status;
+                        return { ...current, prayers };
+                      });
                     }}
                   />
                 ))}
@@ -377,7 +518,7 @@ function TrackerPage() {
                 <Button
                   variant="outline"
                   className="h-11 rounded-lg"
-                  onClick={() => setTracker((current) => undoLastMakeup(current))}
+                  onClick={undoImmediateMakeup}
                   disabled={tracker.undo.length === 0}
                 >
                   <Undo2 aria-hidden="true" />
@@ -405,9 +546,12 @@ function TrackerPage() {
                     <Checkbox
                       id={`item-${item.id}`}
                       className="size-6 rounded-md"
-                      checked={dailyRecord?.items[item.id] ?? false}
+                checked={draft.items[item.id]}
                       onCheckedChange={(checked) => {
-                        setTracker((current) => updateDailyItem(current, selectedDate, item.id, checked === true));
+                      editDraft((current) => ({
+                        ...current,
+                        items: { ...current.items, [item.id]: checked === true },
+                      }));
                       }}
                       aria-label={item.label}
                     />
@@ -428,8 +572,8 @@ function TrackerPage() {
                 className="min-h-24 w-full resize-y rounded-lg border border-input bg-card px-3 py-3 text-base shadow-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 maxLength={1000}
                 placeholder="A note for this day…"
-                value={dailyRecord?.notes ?? ""}
-                onChange={(event) => setTracker((current) => updateNotes(current, selectedDate, event.target.value))}
+                value={draft.notes}
+                onChange={(event) => editDraft((current) => ({ ...current, notes: event.target.value.slice(0, 1000) }))}
               />
             </section>
 
@@ -445,6 +589,20 @@ function TrackerPage() {
               </span>
               {oldestIncomplete ? <ArrowRight aria-hidden="true" /> : <span className="text-xs">Caught up</span>}
             </Button>
+            <div className="mt-5">
+              <Button
+                className={`h-12 w-full rounded-lg ${draftDirty ? "ring-2 ring-secondary" : ""}`}
+                disabled={!draftDirty}
+                onClick={saveDailyEntry}
+              >
+                Save {selectedDate === today ? "today's entry" : "entry"}
+              </Button>
+              {savedAt ? (
+                <p role="status" aria-live="polite" className="mt-2 text-center text-sm font-medium text-primary">
+                  Saved ✓ at {savedAt}
+                </p>
+              ) : null}
+            </div>
           </section>
         ) : (
           <SummaryPanel
@@ -455,14 +613,34 @@ function TrackerPage() {
             today={today}
             summary={summary}
             tracker={tracker}
-            onLoadSample={() => setSampleOpen(true)}
-            onClearSample={clearSampleData}
             onOpenWeek={(date) => {
-              setSelectedDate(date);
-              setActiveTab("daily");
+              requestNavigation(() => {
+                setActiveTab("daily");
+                navigateToDate(date);
+              });
             }}
           />
         )}
+
+        {developerToolsEnabled ? (
+          <details className="mt-8 border-t border-border pt-4">
+            <summary className="cursor-pointer font-semibold">Developer tools</summary>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="outline" className="h-11 rounded-lg" onClick={() => setSampleOpen(true)}>
+                <BookOpen aria-hidden="true" />
+                Load sample data
+              </Button>
+              <Button
+                variant="ghost"
+                className="h-11 rounded-lg text-muted-foreground"
+                onClick={clearSampleData}
+                disabled={!tracker.sampleMode}
+              >
+                Clear sample data
+              </Button>
+            </div>
+          </details>
+        ) : null}
 
         <Dialog open={makeupOpen} onOpenChange={setMakeupOpen}>
           <DialogContent className="max-h-[85vh] overflow-y-auto rounded-lg sm:max-w-md">
@@ -478,7 +656,7 @@ function TrackerPage() {
                   className="h-14 w-full justify-between rounded-none px-1"
                   disabled={pending[prayer.id] === 0}
                   onClick={() => {
-                    setTracker((current) => recordMakeup(current, prayer.id));
+                    recordImmediateMakeup(prayer.id);
                     setMakeupOpen(false);
                   }}
                 >
@@ -490,19 +668,46 @@ function TrackerPage() {
           </DialogContent>
         </Dialog>
 
+        <Dialog open={navigationConfirmOpen} onOpenChange={(open) => {
+          if (!open) cancelNavigation();
+          else setNavigationConfirmOpen(true);
+        }}>
+          <DialogContent className="rounded-lg sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="font-display text-2xl">Unsaved changes</DialogTitle>
+              <DialogDescription>You have unsaved changes. Save, Discard or Cancel.</DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="outline" className="h-11 rounded-lg" onClick={() => resolveNavigation("discard")}>
+                Discard
+              </Button>
+              <Button variant="ghost" className="h-11 rounded-lg" onClick={cancelNavigation}>
+                Cancel
+              </Button>
+              <Button className="h-11 rounded-lg" onClick={() => resolveNavigation("save")}>
+                Save
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         <Dialog open={sampleOpen} onOpenChange={setSampleOpen}>
           <DialogContent className="rounded-lg sm:max-w-md">
             <DialogHeader>
               <DialogTitle className="font-display text-2xl">Load sample records?</DialogTitle>
               <DialogDescription>
-                This replaces the records currently saved on this device with a sample month.
+                Review the warning before loading the sample month.
               </DialogDescription>
             </DialogHeader>
+            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p><strong>Warning:</strong> Loading sample data REPLACES all current saved records and unsaved changes.</p>
+            </div>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="outline" className="h-11 rounded-lg" onClick={() => setSampleOpen(false)}>
                 Cancel
               </Button>
-              <Button className="h-11 rounded-lg" onClick={loadSampleData}>Load sample data</Button>
+              <Button variant="destructive" className="h-11 rounded-lg" onClick={loadSampleData}>Load sample data</Button>
             </div>
           </DialogContent>
         </Dialog>

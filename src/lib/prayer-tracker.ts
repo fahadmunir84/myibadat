@@ -136,6 +136,10 @@ function blankItems(): Record<DailyItemId, boolean> {
   };
 }
 
+export function createEmptyDayRecord(): DayRecord {
+  return { prayers: {}, items: blankItems(), notes: "" };
+}
+
 function normalizeDay(value: unknown): DayRecord | null {
   if (!isObject(value)) return null;
   const prayersSource = isObject(value["prayers"]) ? value["prayers"] : {};
@@ -297,7 +301,8 @@ function endOfPeriod(dateKey: string, period: SummaryPeriod): string {
 export function getPeriodDates(period: SummaryPeriod, anchorDate: string, today: string): string[] {
   const start = startOfPeriod(anchorDate, period);
   const end = endOfPeriod(anchorDate, period);
-  const finalDate = end < today ? end : today;
+  const yesterday = addDays(today, -1);
+  const finalDate = end < yesterday ? end : yesterday;
   if (finalDate < start) return [];
   const dates: string[] = [];
   for (let date = start; date <= finalDate; date = addDays(date, 1)) dates.push(date);
@@ -318,8 +323,16 @@ export function buildPeriodSummary(
   anchorDate: string,
   today: string,
 ): PeriodSummary {
-  const dates = getPeriodDates(period, anchorDate, today);
-  const denominator = dates.length * PRAYERS.length;
+  const pastDates = getPeriodDates(period, anchorDate, today);
+  const periodStart = startOfPeriod(anchorDate, period);
+  const periodEnd = endOfPeriod(anchorDate, period);
+  const includesToday = today >= periodStart && today <= periodEnd;
+  const todayRecord = includesToday ? state.days[today] : undefined;
+  const todayMarkedCount = includesToday
+    ? PRAYERS.reduce((count, prayer) => count + (todayRecord?.prayers[prayer.id] === undefined ? 0 : 1), 0)
+    : 0;
+  const dates = includesToday ? [...pastDates, today] : pastDates;
+  const denominator = pastDates.length * PRAYERS.length + todayMarkedCount;
   const pending = getPendingMissed(state);
   const countsByPrayer = new Map<PrayerId, Record<PrayerStatus, number>>();
   for (const prayer of PRAYERS) countsByPrayer.set(prayer.id, blankStatusCounts());
@@ -339,12 +352,14 @@ export function buildPeriodSummary(
   const rows: PrayerSummaryRow[] = PRAYERS.map((prayer) => {
     const counts = countsByPrayer.get(prayer.id) ?? blankStatusCounts();
     const offered = sumCounts(counts, DONE_STATUSES);
+    const prayerDenominator =
+      pastDates.length + (todayRecord?.prayers[prayer.id] === undefined ? 0 : 1);
     return {
       prayer: prayer.id,
       counts,
       makeup: state.makeup[prayer.id],
       pending: pending[prayer.id],
-      percent: denominator === 0 ? 0 : (offered / (dates.length)) * 100,
+      percent: prayerDenominator === 0 ? 0 : (offered / prayerDenominator) * 100,
     };
   });
 
@@ -408,7 +423,7 @@ export function getIncompleteDates(state: TrackerState, today: string): string[]
   if (!firstTrackedDate || firstTrackedDate > today) return [];
   const pending = getPendingMissed(state);
   const dates: string[] = [];
-  for (let date = firstTrackedDate; date <= today; date = addDays(date, 1)) {
+  for (let date = firstTrackedDate; date < today; date = addDays(date, 1)) {
     if (dayNeedsAttention(state.days[date], pending)) dates.push(date);
   }
   return dates;

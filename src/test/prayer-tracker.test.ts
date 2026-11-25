@@ -14,8 +14,40 @@ import {
 } from "@/lib/prayer-tracker";
 
 describe("prayer tracker rules", () => {
-  it("flags today as incomplete before the first entry is made", () => {
-    expect(getOldestIncompleteDate(createEmptyTracker(), "2026-11-23")).toBe("2026-11-23");
+  it("never flags today, even when today's saved record is incomplete", () => {
+    const state = updatePrayer(createEmptyTracker(), "2026-11-23", "fajr", "missed");
+
+    expect(getIncompleteDates(state, "2026-11-23")).toEqual([]);
+    expect(getOldestIncompleteDate(createEmptyTracker(), "2026-11-23")).toBeNull();
+  });
+
+  it("flags yesterday when any prayer is unmarked", () => {
+    const state = updatePrayer(createEmptyTracker(), "2026-11-22", "fajr", "with_jamat");
+
+    expect(getIncompleteDates(state, "2026-11-23")).toEqual(["2026-11-22"]);
+  });
+
+  it("flags a previous day with a missed prayer and pending makeup", () => {
+    let state = createEmptyTracker();
+    state = updatePrayer(state, "2026-11-22", "fajr", "missed");
+    state = updatePrayer(state, "2026-11-22", "zuhr", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "asr", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "maghrib", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "isha", "with_jamat");
+
+    expect(getPendingMissed(state).fajr).toBe(1);
+    expect(getIncompleteDates(state, "2026-11-23")).toEqual(["2026-11-22"]);
+  });
+
+  it("clears a previous day's attention flag after its missed prayer is made up", () => {
+    let state = createEmptyTracker();
+    state = updatePrayer(state, "2026-11-22", "fajr", "missed");
+    state = updatePrayer(state, "2026-11-22", "zuhr", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "asr", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "maghrib", "with_jamat");
+    state = updatePrayer(state, "2026-11-22", "isha", "with_jamat");
+
+    expect(getIncompleteDates(recordMakeup(state, "fajr"), "2026-11-23")).toEqual([]);
   });
 
   it("keeps an unmarked prayer separate from Missed and flags incomplete days", () => {
@@ -23,7 +55,7 @@ describe("prayer tracker rules", () => {
 
     expect(getMissedCounts(state).fajr).toBe(1);
     expect(getPendingMissed(state).fajr).toBe(1);
-    expect(getIncompleteDates(state, "2026-11-21")).toEqual(["2026-11-20", "2026-11-21"]);
+    expect(getIncompleteDates(state, "2026-11-21")).toEqual(["2026-11-20"]);
   });
 
   it("limits makeup to pending missed prayers and never makes pending negative", () => {
@@ -54,9 +86,22 @@ describe("prayer tracker rules", () => {
     const summary = buildPeriodSummary(state, "month", "2026-11-21", "2026-11-21");
 
     expect(summary.dayCount).toBe(21);
-    expect(summary.denominator).toBe(105);
-    expect(summary.jamatPercent).toBeCloseTo((1 / 105) * 100);
+    expect(summary.denominator).toBe(101);
+    expect(summary.jamatPercent).toBeCloseTo((1 / 101) * 100);
     expect(summary.rows[0]?.counts.with_jamat).toBe(1);
+  });
+
+  it("uses only today's saved marks alongside full past days in prayer denominators", () => {
+    let state = createEmptyTracker();
+    state = updatePrayer(state, "2026-11-21", "fajr", "with_jamat");
+    state = updatePrayer(state, "2026-11-21", "zuhr", "missed");
+    const summary = buildPeriodSummary(state, "month", "2026-11-21", "2026-11-21");
+
+    expect(summary.denominator).toBe(102);
+    expect(summary.prayerPercent).toBeCloseTo((1 / 102) * 100);
+    expect(summary.rows[0]?.percent).toBeCloseTo((1 / 21) * 100);
+    expect(summary.rows[1]?.percent).toBe(0);
+    expect(summary.rows[2]?.percent).toBe(0);
   });
 
   it("counts Home qaza in prayer percent but not on-time percent, and keeps makeup outside period percent", () => {
