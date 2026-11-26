@@ -60,9 +60,6 @@ import {
   shiftPeriod,
   todayDateKey,
   undoLastMakeup,
-  updateDailyItem,
-  updateNotes,
-  updatePrayer,
   type PrayerId,
   type PrayerStatus,
   type DayRecord,
@@ -756,8 +753,6 @@ function SummaryPanel({
   today,
   summary,
   tracker,
-  onLoadSample,
-  onClearSample,
   onOpenWeek,
 }: {
   period: SummaryPeriod;
@@ -767,8 +762,6 @@ function SummaryPanel({
   today: string;
   summary: ReturnType<typeof buildPeriodSummary>;
   tracker: TrackerState;
-  onLoadSample: () => void;
-  onClearSample: () => void;
   onOpenWeek: (date: string) => void;
 }) {
   const periodDates = useMemo(
@@ -853,15 +846,6 @@ function SummaryPanel({
               {attentionCount} {attentionCount === 1 ? "day needs attention" : "days need attention"}
             </Button>
           ) : null}
-          <Button variant="outline" className="h-10 rounded-lg" onClick={onLoadSample}>
-            <BookOpen aria-hidden="true" />
-            Load sample data
-          </Button>
-          {tracker.sampleMode ? (
-            <Button variant="ghost" className="h-10 rounded-lg text-muted-foreground" onClick={onClearSample}>
-              Clear sample
-            </Button>
-          ) : null}
         </div>
       </div>
 
@@ -896,18 +880,18 @@ function SummaryPanel({
           <h3 id="counts-heading" className="font-display text-xl font-semibold">Prayer counts</h3>
           <p className="text-sm text-muted-foreground">Makeup and pending counts are running totals.</p>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-border bg-card">
-          <table className="min-w-[760px] border-collapse text-sm">
+        <div className="hidden rounded-lg border border-border bg-card sm:block">
+          <table className="w-full table-fixed border-collapse text-xs sm:text-sm">
             <thead className="bg-muted text-left text-xs font-semibold text-muted-foreground">
               <tr>
-                <th className="sticky left-0 bg-muted px-3 py-3">Prayer</th>
-                <th className="px-3 py-3">With Jamat</th>
-                <th className="px-3 py-3">Without Jamat</th>
-                <th className="px-3 py-3">Home on time</th>
-                <th className="px-3 py-3">Home qaza</th>
-                <th className="px-3 py-3">Missed</th>
-                <th className="px-3 py-3">Makeup</th>
-                <th className="px-3 py-3">Pending</th>
+                <th className="w-[20%] bg-muted px-2 py-3">Prayer</th>
+                <th className="px-1 py-3 text-center">Jamat</th>
+                <th className="px-1 py-3 text-center">Solo</th>
+                <th className="px-1 py-3 text-center">Home</th>
+                <th className="px-1 py-3 text-center">Qaza</th>
+                <th className="px-1 py-3 text-center">Missed</th>
+                <th className="px-1 py-3 text-center">Makeup</th>
+                <th className="px-1 py-3 text-center">Pending</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -916,21 +900,52 @@ function SummaryPanel({
                 const isTotal = row.prayer === "total";
                 return (
                   <tr key={row.prayer} className={isTotal ? "bg-secondary/60 font-semibold" : ""}>
-                    <th className={`sticky left-0 px-3 py-3 text-left ${isTotal ? "bg-secondary" : "bg-card"}`}>
+                    <th className="px-2 py-3 text-left">
                       {isTotal ? "Total" : prayer?.label}
                     </th>
-                    <td className="px-3 py-3 tabular-nums">{row.counts.with_jamat}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.counts.without_jamat}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.counts.home_on_time}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.counts.home_qaza}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.counts.missed}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.makeup}</td>
-                    <td className="px-3 py-3 tabular-nums">{row.pending}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.counts.with_jamat}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.counts.without_jamat}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.counts.home_on_time}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.counts.home_qaza}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.counts.missed}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.makeup}</td>
+                    <td className="px-1 py-3 text-center tabular-nums">{row.pending}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+        </div>
+        <div className="grid gap-3 sm:hidden">
+          {countsByPrayer.map((row) => {
+            const prayer = PRAYERS.find((entry) => entry.id === row.prayer);
+            const isTotal = row.prayer === "total";
+            const values: [string, number][] = [
+              ["Jamat", row.counts.with_jamat],
+              ["Solo", row.counts.without_jamat],
+              ["Home", row.counts.home_on_time],
+              ["Qaza", row.counts.home_qaza],
+              ["Missed", row.counts.missed],
+              ["Makeup", row.makeup],
+              ["Pending", row.pending],
+            ];
+            return (
+              <article
+                key={row.prayer}
+                className={`rounded-lg border p-3 ${isTotal ? "border-primary bg-secondary/60" : "border-border bg-card"}`}
+              >
+                <h4 className="font-display text-lg font-semibold">{isTotal ? "Total" : prayer?.label}</h4>
+                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+                  {values.map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="font-semibold tabular-nums">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </article>
+            );
+          })}
         </div>
       </section>
 
